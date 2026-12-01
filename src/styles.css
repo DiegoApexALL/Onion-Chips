@@ -267,9 +267,9 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .day.on .day-name { color: inherit; opacity: .8; }
 .day:disabled { opacity: 1; cursor: default; }
 .day:disabled:not(.on) { color: color-mix(in srgb, var(--muted) 60%, transparent); background: transparent; border-style: dashed; }
-.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; max-width: 420px; }
 .month-head { text-align: center; font-size: 0.66rem; font-weight: 700; color: var(--muted); text-transform: uppercase; padding-bottom: 2px; }
-.mday { padding: 0; aspect-ratio: 1 / 0.82; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.mday { padding: 0; height: 36px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .mday.today { border-color: var(--accent); }
 .mday.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .mday:disabled { opacity: 1; cursor: default; }
@@ -532,3 +532,17 @@ input.invalid{border-color:var(--neg);outline-color:var(--neg)}
 .hbar-fill { border-radius: 99px; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 70%, var(--accent-2))); }
 .sticky-actions { background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }
 @media (max-width: 900px) { .sticky-actions { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); } }
+
+/* Freelas: calendário livre */
+.mday { position: relative; }
+.mday.pago { background: color-mix(in srgb, var(--pos) 16%, var(--card)); border-color: color-mix(in srgb, var(--pos) 40%, transparent); color: var(--pos); }
+.mday.pago:disabled { color: var(--pos); background: color-mix(in srgb, var(--pos) 16%, var(--card)); border-style: solid; }
+.mday-check { position: absolute; right: 2px; top: 2px; }
+@media (max-width: 640px) { .mday { height: 40px; } .month { max-width: none; } }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: -8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.dot.on { background: var(--accent); }
+.dot.pago { background: color-mix(in srgb, var(--pos) 40%, var(--card)); border: 1px solid var(--pos); }
+.pay-row .danger { padding: 0 2px; border: 0; background: none; font-size: inherit; text-decoration: underline; }
+.pay-row .danger.armed { background: var(--neg); color: #fff; padding: 1px 6px; text-decoration: none; }

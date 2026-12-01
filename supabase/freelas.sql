@@ -1,9 +1,10 @@
 -- Onion Cost — Pagamento de freelas
 -- Cole este arquivo em: Supabase > SQL Editor > New query > Run. Precisa de todos os outros .sql antes (inclusive contas.sql).
 --
--- Cada freela pertence a uma unidade e recebe por semana (segunda a domingo) ou por mês.
--- A loja marca os dias trabalhados e o que o freela consumiu; o pagamento do período é
--- (dias × diária) − consumos. Ao pagar, os lançamentos do período ficam travados.
+-- Cada freela pertence a uma unidade e tem um valor de diária. A loja marca no calendário os dias
+-- que a pessoa trabalhou e o que ela consumiu. O valor a pagar é (diárias em aberto) − (consumos em
+-- aberto). "Marcar como pago" quita tudo o que está em aberto até hoje; o que foi pago fica travado
+-- (dá para desfazer o pagamento). Um dia esquecido pode ser lançado depois e entra no próximo pagamento.
 --
 -- Quem faz o quê (módulo "freelas"):
 --   master  → tudo: cadastra freelas, diária, itens de consumo, marca como pago e desfaz
@@ -18,7 +19,6 @@ create table if not exists freelancers (
   nome text not null check (length(trim(nome)) > 0),
   telefone text,
   pix text,
-  periodicidade text not null default 'semanal' check (periodicidade in ('semanal', 'mensal')),
   valor_diaria numeric not null default 0 check (valor_diaria >= 0),
   ativo boolean not null default true,
   obs text,
@@ -30,7 +30,7 @@ create index if not exists freelancers_conta on freelancers (conta_id);
 create table if not exists freela_pagamentos (
   id uuid primary key default gen_random_uuid(),
   freelancer_id uuid not null references freelancers (id) on delete cascade,
-  inicio date not null,
+  inicio date not null, -- primeiro e último dia lançados que entraram no pagamento
   fim date not null check (fim >= inicio),
   dias int not null,
   valor_dias numeric not null,
@@ -39,8 +39,7 @@ create table if not exists freela_pagamentos (
   obs text,
   pago_em timestamptz not null default now(),
   pago_por uuid default auth.uid() references auth.users (id) on delete set null,
-  pago_por_nome text,
-  unique (freelancer_id, inicio, fim)
+  pago_por_nome text
 );
 
 create table if not exists freela_dias (
@@ -141,51 +140,32 @@ drop policy if exists "ver pagamentos" on freela_pagamentos;
 create policy "ver pagamentos" on freela_pagamentos for select to authenticated using (app_freela(freelancer_id));
 -- pagar/desfazer só pelas funções abaixo (só o master)
 
--- ---------- Não deixa mexer em dia/consumo de período já pago ----------
-create or replace function private.freela_periodo_aberto() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare d date := coalesce(new.data, old.data); f uuid := coalesce(new.freelancer_id, old.freelancer_id);
-begin
-  if exists (select 1 from freela_pagamentos p where p.freelancer_id = f and d between p.inicio and p.fim) then
-    raise exception 'Este período já foi pago. Desfaça o pagamento para alterar.';
-  end if;
-  return coalesce(new, old);
-end $$;
-revoke execute on function private.freela_periodo_aberto() from public, anon, authenticated;
-drop trigger if exists freela_dias_aberto on freela_dias;
-create trigger freela_dias_aberto before insert or delete on freela_dias
-  for each row when (pg_trigger_depth() = 0) execute function private.freela_periodo_aberto();
-drop trigger if exists freela_consumos_aberto on freela_consumos;
-create trigger freela_consumos_aberto before insert or delete on freela_consumos
-  for each row when (pg_trigger_depth() = 0) execute function private.freela_periodo_aberto();
-
 -- ---------- Pagar e desfazer (só o master) ----------
-create or replace function public.freela_pagar(p_freela uuid, p_inicio date, p_fim date, p_obs text default null)
+-- Quita tudo o que está em aberto até p_ate (padrão: hoje)
+create or replace function public.freela_pagar(p_freela uuid, p_ate date default null, p_obs text default null)
 returns freela_pagamentos
 language plpgsql security definer set search_path = public as $$
 declare
   fr freelancers;
   pg freela_pagamentos;
-  n int; vd numeric; vc numeric;
+  ate date := coalesce(p_ate, (now() at time zone 'America/Sao_Paulo')::date);
+  n int; vd numeric; vc numeric; ini date; fim date;
 begin
   select * into fr from freelancers where id = p_freela;
   if not found or fr.conta_id is distinct from app_conta() or not app_is_master() then
     raise exception 'Só o master pode marcar pagamentos.';
   end if;
-  if p_fim < p_inicio then raise exception 'Período inválido.'; end if;
-  if exists (select 1 from freela_pagamentos where freelancer_id = p_freela and inicio <= p_fim and fim >= p_inicio) then
-    raise exception 'Já existe pagamento neste período.';
-  end if;
-  select count(*), coalesce(sum(valor_diaria), 0) into n, vd
-    from freela_dias where freelancer_id = p_freela and data between p_inicio and p_fim;
-  select coalesce(sum(total), 0) into vc
-    from freela_consumos where freelancer_id = p_freela and data between p_inicio and p_fim;
+  select count(*), coalesce(sum(valor_diaria), 0), min(data), max(data) into n, vd, ini, fim
+    from freela_dias where freelancer_id = p_freela and pagamento_id is null and data <= ate;
+  select coalesce(sum(total), 0), least(ini, min(data)), greatest(fim, max(data)) into vc, ini, fim
+    from freela_consumos where freelancer_id = p_freela and pagamento_id is null and data <= ate;
+  if ini is null then raise exception 'Não há nada em aberto para pagar.'; end if;
   insert into freela_pagamentos (freelancer_id, inicio, fim, dias, valor_dias, valor_consumos, total, obs, pago_por_nome)
-  values (p_freela, p_inicio, p_fim, n, vd, vc, vd - vc, nullif(trim(p_obs), ''),
+  values (p_freela, ini, fim, n, vd, vc, vd - vc, nullif(trim(p_obs), ''),
           (select nome from profiles where user_id = auth.uid()))
   returning * into pg;
-  update freela_dias set pagamento_id = pg.id where freelancer_id = p_freela and data between p_inicio and p_fim;
-  update freela_consumos set pagamento_id = pg.id where freelancer_id = p_freela and data between p_inicio and p_fim;
+  update freela_dias set pagamento_id = pg.id where freelancer_id = p_freela and pagamento_id is null and data <= ate;
+  update freela_consumos set pagamento_id = pg.id where freelancer_id = p_freela and pagamento_id is null and data <= ate;
   return pg;
 end $$;
 
@@ -198,9 +178,9 @@ begin
   ) then
     raise exception 'Só o master pode desfazer pagamentos.';
   end if;
-  delete from freela_pagamentos where id = p_pagamento; -- dias e consumos voltam a ficar abertos (on delete set null)
+  delete from freela_pagamentos where id = p_pagamento; -- dias e consumos voltam a ficar em aberto (on delete set null)
 end $$;
-revoke execute on function public.freela_pagar(uuid, date, date, text), public.freela_desfazer_pagamento(uuid) from public, anon;
-grant execute on function public.freela_pagar(uuid, date, date, text), public.freela_desfazer_pagamento(uuid) to authenticated;
+revoke execute on function public.freela_pagar(uuid, date, text), public.freela_desfazer_pagamento(uuid) from public, anon;
+grant execute on function public.freela_pagar(uuid, date, text), public.freela_desfazer_pagamento(uuid) to authenticated;
 
 -- O master já tem acesso a todos os módulos (app_has_module); gerentes recebem "freelas" pela tela de Usuários.

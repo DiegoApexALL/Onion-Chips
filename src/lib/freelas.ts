@@ -1,15 +1,12 @@
 // Freelas: períodos de pagamento, cálculo do valor a pagar e acesso ao banco (supabase/freelas.sql).
 import { supabase } from './store'
 
-export type Periodicidade = 'semanal' | 'mensal'
-
 export interface Freelancer {
   id: string
   unit_id: string
   nome: string
   telefone: string | null
   pix: string | null
-  periodicidade: Periodicidade
   valor_diaria: number
   ativo: boolean
   obs: string | null
@@ -53,14 +50,6 @@ export const addDias = (iso: string, n: number) => {
 
 export interface Periodo { inicio: string; fim: string; dias: string[] }
 
-/** Semana de segunda a domingo que contém a data. */
-export function semana(iso: string): Periodo {
-  const dow = fromIso(iso).getDay() // 0 = domingo
-  const inicio = addDias(iso, dow === 0 ? -6 : 1 - dow)
-  const dias = Array.from({ length: 7 }, (_, i) => addDias(inicio, i))
-  return { inicio, fim: dias[6], dias }
-}
-
 /** Mês da data, do dia 1 ao último dia. */
 export function mes(iso: string): Periodo {
   const d = fromIso(iso)
@@ -71,19 +60,14 @@ export function mes(iso: string): Periodo {
   return { inicio, fim, dias }
 }
 
-export const periodo = (p: Periodicidade, iso: string) => (p === 'semanal' ? semana(iso) : mes(iso))
-
-/** Período seguinte (+1) ou anterior (−1). */
-export function mover(p: Periodicidade, atual: Periodo, passo: 1 | -1): Periodo {
-  if (p === 'semanal') return semana(addDias(atual.inicio, 7 * passo))
+/** Mês seguinte (+1) ou anterior (−1). */
+export function moverMes(atual: Periodo, passo: 1 | -1): Periodo {
   const d = fromIso(atual.inicio)
   return mes(toIso(new Date(d.getFullYear(), d.getMonth() + passo, 1, 12)))
 }
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
-export function nomePeriodo(p: Periodicidade, per: Periodo): string {
-  const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
-  if (p === 'semanal') return `${dm(per.inicio)} a ${dm(per.fim)}`
+export function nomeMes(per: Periodo): string {
   const d = fromIso(per.inicio)
   return `${MESES[d.getMonth()]} de ${d.getFullYear()}`
 }
@@ -108,18 +92,42 @@ export function parseValor(s: string): number {
 // ---------- Banco ----------
 const db = () => supabase!
 
-export interface DadosPeriodo { dias: Dia[]; consumos: Consumo[]; pagamentos: Pagamento[] }
+export interface Dados {
+  /** dias do mês na tela + todos os dias em aberto (de qualquer mês) */
+  dias: Dia[]
+  /** consumos do mês na tela + todos os consumos em aberto */
+  consumos: Consumo[]
+  /** último pagamento de cada freela */
+  ultimos: Pagamento[]
+}
 
-export async function carregarPeriodo(ids: string[], per: Periodo): Promise<DadosPeriodo> {
-  if (!ids.length) return { dias: [], consumos: [], pagamentos: [] }
-  const [d, c, p] = await Promise.all([
-    db().from('freela_dias').select('*').in('freelancer_id', ids).gte('data', per.inicio).lte('data', per.fim),
-    db().from('freela_consumos').select('*').in('freelancer_id', ids).gte('data', per.inicio).lte('data', per.fim).order('data').order('created_at'),
-    db().from('freela_pagamentos').select('*').in('freelancer_id', ids).lte('inicio', per.fim).gte('fim', per.inicio),
+async function doMesOuAbertos<T extends { id: string }>(tabela: string, ids: string[], per: Periodo, ordem: (q: any) => any = (q) => q): Promise<T[]> {
+  const [noMes, abertos] = await Promise.all([
+    ordem(db().from(tabela).select('*').in('freelancer_id', ids).gte('data', per.inicio).lte('data', per.fim)),
+    ordem(db().from(tabela).select('*').in('freelancer_id', ids).is('pagamento_id', null)),
   ])
-  const err = d.error ?? c.error ?? p.error
+  const err = noMes.error ?? abertos.error
   if (err) throw err
-  return { dias: (d.data ?? []) as Dia[], consumos: (c.data ?? []) as Consumo[], pagamentos: (p.data ?? []) as Pagamento[] }
+  const map = new Map<string, T>()
+  for (const r of [...(noMes.data ?? []), ...(abertos.data ?? [])] as T[]) map.set(r.id, r)
+  return [...map.values()]
+}
+
+export async function carregar(ids: string[], per: Periodo): Promise<Dados> {
+  if (!ids.length) return { dias: [], consumos: [], ultimos: [] }
+  const [dias, consumos, pags] = await Promise.all([
+    doMesOuAbertos<Dia>('freela_dias', ids, per),
+    doMesOuAbertos<Consumo>('freela_consumos', ids, per, (q) => q.order('data').order('created_at')),
+    db().from('freela_pagamentos').select('*').in('freelancer_id', ids).order('pago_em', { ascending: false }).limit(ids.length * 3 + 20),
+  ])
+  if (pags.error) throw pags.error
+  const ultimos = new Map<string, Pagamento>()
+  for (const p of (pags.data ?? []) as Pagamento[]) if (!ultimos.has(p.freelancer_id)) ultimos.set(p.freelancer_id, p)
+  return {
+    dias: dias.sort((a, b) => a.data.localeCompare(b.data)),
+    consumos: consumos.sort((a, b) => a.data.localeCompare(b.data)),
+    ultimos: [...ultimos.values()],
+  }
 }
 
 /** Erros do banco em português para a tela. */

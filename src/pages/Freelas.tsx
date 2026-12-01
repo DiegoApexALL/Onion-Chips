@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import ConfirmButton from '../ConfirmButton'
 import Icon from '../Icon'
 import { money } from '../lib/cost'
-import { DIAS, dataCurta, hoje } from '../lib/datas'
+import { dataCurta, hoje } from '../lib/datas'
 import {
-  carregarPeriodo, mensagem, mover, nomePeriodo, parseValor, periodo, resumo,
-  type Consumo, type DadosPeriodo, type Dia, type Freelancer, type ItemConsumo, type Pagamento, type Periodicidade, type Periodo,
+  carregar, mensagem, mes, moverMes, nomeMes, parseValor, resumo,
+  type Consumo, type Dados, type Dia, type Freelancer, type ItemConsumo, type Pagamento, type Periodo,
 } from '../lib/freelas'
 import type { Perfil } from '../lib/perfil'
 import { supabase } from '../lib/store'
@@ -14,7 +14,7 @@ interface Unit { id: string; nome: string }
 type Aba = 'lancar' | 'cadastro' | 'itens' | 'historico'
 
 const db = () => supabase!
-const vazio: DadosPeriodo = { dias: [], consumos: [], pagamentos: [] }
+const vazio: Dados = { dias: [], consumos: [], ultimos: [] }
 const iniciais = (nome: string) => nome.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase()).join('')
 
 export default function Freelas({ perfil, onError }: { perfil: Perfil; onError: (m: string | null) => void }) {
@@ -114,23 +114,13 @@ function Lancamentos({ freelas, units, itens, perfil, podeLancar, isMaster, onEr
   onError: (m: string | null) => void
   onCadastrar?: () => void
 }) {
-  const temMensal = freelas.some((f) => f.periodicidade === 'mensal')
-  const temSemanal = freelas.some((f) => f.periodicidade === 'semanal')
-  const [tipo, setTipo] = useState<Periodicidade>('semanal')
-  const tipoAtivo: Periodicidade = tipo === 'mensal' && !temMensal && temSemanal ? 'semanal' : tipo === 'semanal' && !temSemanal && temMensal ? 'mensal' : tipo
-  const [per, setPer] = useState<Periodo>(() => periodo('semanal', hoje()))
-  const [dados, setDados] = useState<DadosPeriodo>(vazio)
-
-  useEffect(() => {
-    setPer(periodo(tipoAtivo, hoje()))
-  }, [tipoAtivo])
-
-  const lista = useMemo(() => freelas.filter((f) => f.periodicidade === tipoAtivo), [freelas, tipoAtivo])
-  const ids = useMemo(() => lista.map((f) => f.id), [lista])
+  const [per, setPer] = useState<Periodo>(() => mes(hoje()))
+  const [dados, setDados] = useState<Dados>(vazio)
+  const ids = useMemo(() => freelas.map((f) => f.id), [freelas])
 
   const recarregar = useCallback(async () => {
     try {
-      setDados(await carregarPeriodo(ids, per))
+      setDados(await carregar(ids, per))
       onError(null)
     } catch (e) {
       onError(mensagem(e))
@@ -146,54 +136,46 @@ function Lancamentos({ freelas, units, itens, perfil, podeLancar, isMaster, onEr
       <section className="card empty">
         <div className="empty-icon"><Icon name="freelas" size={28} /></div>
         <h2>Nenhum freela cadastrado</h2>
-        <p className="muted">Cadastre as pessoas que trabalham como freela, com a diária e se recebem por semana ou por mês.</p>
+        <p className="muted">Cadastre as pessoas que trabalham como freela, com o valor da diária.</p>
         {onCadastrar && <div className="actions center-actions"><button className="primary" onClick={onCadastrar}><Icon name="mais1" size={18} /> Cadastrar freela</button></div>}
       </section>
     )
   }
 
-  const totais = lista.map((f) => {
-    const r = resumo(dados.dias.filter((d) => d.freelancer_id === f.id), dados.consumos.filter((c) => c.freelancer_id === f.id))
-    const pago = dados.pagamentos.some((p) => p.freelancer_id === f.id && p.inicio === per.inicio && p.fim === per.fim)
-    return { ...r, pago }
-  })
-  const aPagar = totais.filter((t) => !t.pago).reduce((s, t) => s + t.total, 0)
-  const pago = totais.filter((t) => t.pago).reduce((s, t) => s + t.total, 0)
+  const hj = hoje()
+  const abertos = (f: Freelancer) => resumo(
+    dados.dias.filter((d) => d.freelancer_id === f.id && !d.pagamento_id && d.data <= hj),
+    dados.consumos.filter((c) => c.freelancer_id === f.id && !c.pagamento_id && c.data <= hj),
+  )
+  const totais = freelas.map(abertos)
+  const doMes = (x: { data: string }) => x.data >= per.inicio && x.data <= per.fim
   const nomeUnit = (id: string) => units.find((u) => u.id === id)?.nome ?? ''
 
   return (
     <>
+      <div className="kpis">
+        <Kpi icon="carteira" label="A pagar (em aberto)" value={money(totais.reduce((s, t) => s + t.total, 0))} tone="accent" />
+        <Kpi icon="calendario" label="Diárias em aberto" value={String(totais.reduce((s, t) => s + t.dias, 0))} />
+        <Kpi icon="copo" label="Consumos em aberto" value={money(totais.reduce((s, t) => s + t.consumos, 0))} />
+        <Kpi icon="check" label={`Diárias em ${nomeMes(per).split(' ')[0]}`} value={String(dados.dias.filter(doMes).length)} tone="pos" />
+      </div>
+
       <section className="card period-bar">
-        {temSemanal && temMensal && (
-          <nav className="segmented small" aria-label="Tipo de pagamento">
-            <button className={tipoAtivo === 'semanal' ? 'on' : ''} onClick={() => setTipo('semanal')}>Semanal</button>
-            <button className={tipoAtivo === 'mensal' ? 'on' : ''} onClick={() => setTipo('mensal')}>Mensal</button>
-          </nav>
-        )}
         <div className="period-nav">
-          <button className="icon-btn" onClick={() => setPer(mover(tipoAtivo, per, -1))} aria-label="Período anterior"><Icon name="voltar" /></button>
+          <button className="icon-btn" onClick={() => setPer(moverMes(per, -1))} aria-label="Mês anterior"><Icon name="voltar" /></button>
           <div className="period-label">
-            <span className="eyebrow">{tipoAtivo === 'semanal' ? 'Semana' : 'Mês'}</span>
-            <strong className="cap">{nomePeriodo(tipoAtivo, per)}</strong>
+            <span className="eyebrow">Calendário de</span>
+            <strong className="cap">{nomeMes(per)}</strong>
           </div>
-          <button className="icon-btn" onClick={() => setPer(mover(tipoAtivo, per, 1))} aria-label="Próximo período"><Icon name="avancar" /></button>
+          <button className="icon-btn" onClick={() => setPer(moverMes(per, 1))} aria-label="Próximo mês"><Icon name="avancar" /></button>
         </div>
-        {(hoje() < per.inicio || hoje() > per.fim) && (
-          <button className="link small" onClick={() => setPer(periodo(tipoAtivo, hoje()))}>Voltar para hoje</button>
+        {(hj < per.inicio || hj > per.fim) && (
+          <button className="link small" onClick={() => setPer(mes(hj))}>Voltar para este mês</button>
         )}
       </section>
 
-      <div className="kpis">
-        <Kpi icon="carteira" label="A pagar" value={money(aPagar)} tone="accent" />
-        <Kpi icon="calendario" label="Diárias" value={String(totais.reduce((s, t) => s + t.dias, 0))} />
-        <Kpi icon="copo" label="Consumos" value={money(totais.reduce((s, t) => s + t.consumos, 0))} />
-        <Kpi icon="check" label="Já pago" value={money(pago)} tone="pos" />
-      </div>
-
-      {!lista.length && <section className="card muted">Nenhum freela {tipoAtivo} nesta unidade.</section>}
-
       <div className="freela-list">
-        {lista.map((f) => (
+        {freelas.map((f) => (
           <FreelaCard
             key={f.id}
             f={f}
@@ -201,7 +183,7 @@ function Lancamentos({ freelas, units, itens, perfil, podeLancar, isMaster, onEr
             per={per}
             dias={dados.dias.filter((d) => d.freelancer_id === f.id)}
             consumos={dados.consumos.filter((c) => c.freelancer_id === f.id)}
-            pagamentos={dados.pagamentos.filter((p) => p.freelancer_id === f.id)}
+            ultimo={dados.ultimos.find((p) => p.freelancer_id === f.id)}
             itens={itens}
             perfil={perfil}
             podeLancar={podeLancar}
@@ -225,13 +207,13 @@ function Kpi({ icon, label, value, tone }: { icon: 'carteira' | 'calendario' | '
   )
 }
 
-function FreelaCard({ f, unidade, per, dias, consumos, pagamentos, itens, perfil, podeLancar, isMaster, onChanged, onError }: {
+function FreelaCard({ f, unidade, per, dias, consumos, ultimo, itens, perfil, podeLancar, isMaster, onChanged, onError }: {
   f: Freelancer
   unidade: string
   per: Periodo
   dias: Dia[]
   consumos: Consumo[]
-  pagamentos: Pagamento[]
+  ultimo: Pagamento | undefined
   itens: ItemConsumo[]
   perfil: Perfil
   podeLancar: boolean
@@ -242,12 +224,12 @@ function FreelaCard({ f, unidade, per, dias, consumos, pagamentos, itens, perfil
   const [busy, setBusy] = useState(false)
   const [addConsumo, setAddConsumo] = useState(false)
   const [armPay, setArmPay] = useState(false)
-  const pagamento = pagamentos.find((p) => p.inicio === per.inicio && p.fim === per.fim)
-  const travado = (data: string) => pagamentos.some((p) => data >= p.inicio && data <= p.fim)
-  const pagoParcial = !pagamento && pagamentos.length > 0
-  const r = resumo(dias, consumos)
   const hj = hoje()
-  const editavel = podeLancar && !pagamento
+  const diasAbertos = dias.filter((d) => !d.pagamento_id && d.data <= hj)
+  const consAbertos = consumos.filter((c) => !c.pagamento_id && c.data <= hj)
+  const r = resumo(diasAbertos, consAbertos)
+  const porData = new Map(dias.map((d) => [d.data, d]))
+  const consPagosNoMes = consumos.filter((c) => c.pagamento_id && c.data >= per.inicio && c.data <= per.fim)
 
   async function run(fn: () => PromiseLike<{ error: unknown }>) {
     setBusy(true)
@@ -264,7 +246,7 @@ function FreelaCard({ f, unidade, per, dias, consumos, pagamentos, itens, perfil
   }
 
   function toggleDia(data: string) {
-    const d = dias.find((x) => x.data === data)
+    const d = porData.get(data)
     if (d) run(() => db().from('freela_dias').delete().eq('id', d.id))
     else run(() => db().from('freela_dias').insert({ freelancer_id: f.id, data, valor_diaria: f.valor_diaria, lancado_por_nome: perfil.nome }))
   }
@@ -275,10 +257,10 @@ function FreelaCard({ f, unidade, per, dias, consumos, pagamentos, itens, perfil
     return () => clearTimeout(t)
   }, [armPay])
 
-  const marcados = new Set(dias.map((d) => d.data))
+  const temAberto = r.dias > 0 || r.consumos > 0
 
   return (
-    <article className={`card freela${pagamento ? ' freela-pago' : ''}`}>
+    <article className="card freela">
       <header className="freela-head">
         <span className="avatar" aria-hidden="true">{iniciais(f.nome)}</span>
         <div className="freela-id">
@@ -287,38 +269,26 @@ function FreelaCard({ f, unidade, per, dias, consumos, pagamentos, itens, perfil
             {money(f.valor_diaria)} por dia{unidade ? ` · ${unidade}` : ''}{f.pix ? ` · Pix ${f.pix}` : ''}
           </span>
         </div>
-        {pagamento ? <span className="chip chip-ok"><Icon name="check" size={13} /> Pago</span> : r.dias > 0 ? <span className="chip chip-low">Em aberto</span> : null}
+        {temAberto ? <span className="chip chip-low">Em aberto</span> : ultimo ? <span className="chip chip-ok"><Icon name="check" size={13} /> Em dia</span> : null}
       </header>
 
-      {f.periodicidade === 'semanal' ? (
-        <div className="week" role="group" aria-label="Dias trabalhados">
-          {per.dias.map((d) => {
-            const on = marcados.has(d)
-            const futuro = d > hj
-            return (
-              <button
-                key={d}
-                className={`day${on ? ' on' : ''}${d === hj ? ' today' : ''}`}
-                disabled={!editavel || busy || futuro || travado(d)}
-                aria-pressed={on}
-                onClick={() => toggleDia(d)}
-                title={futuro ? 'Dia ainda não chegou' : on ? 'Trabalhou (toque para desmarcar)' : 'Toque para marcar que trabalhou'}
-              >
-                <span className="day-name">{DIAS[new Date(`${d}T12:00:00`).getDay()]}</span>
-                <span className="day-num">{d.slice(8, 10)}</span>
-                <span className="day-mark">{on ? <Icon name="check" size={14} /> : null}</span>
-              </button>
-            )
-          })}
-        </div>
-      ) : (
-        <Calendario per={per} marcados={marcados} hj={hj} disabled={(d) => !editavel || busy || d > hj || travado(d)} onToggle={toggleDia} />
-      )}
+      <Calendario
+        per={per}
+        hj={hj}
+        estado={(d) => { const x = porData.get(d); return x ? (x.pagamento_id ? 'pago' : 'on') : 'off' }}
+        disabled={(d) => !podeLancar || busy || d > hj || !!porData.get(d)?.pagamento_id}
+        onToggle={toggleDia}
+      />
+      <div className="legend small muted">
+        <span><i className="dot on" /> trabalhou</span>
+        <span><i className="dot pago" /> já pago</span>
+        {podeLancar && <span>Toque no dia para marcar ou desmarcar</span>}
+      </div>
 
       <div className="consumos">
         <div className="row-between">
-          <span className="section-label"><Icon name="copo" size={16} /> Consumos na loja</span>
-          {editavel && !addConsumo && (
+          <span className="section-label"><Icon name="copo" size={16} /> Consumos em aberto</span>
+          {podeLancar && !addConsumo && (
             <button className="ghost small" onClick={() => setAddConsumo(true)}><Icon name="mais1" size={16} /> Consumo</button>
           )}
         </div>
@@ -326,20 +296,19 @@ function FreelaCard({ f, unidade, per, dias, consumos, pagamentos, itens, perfil
           <NovoConsumo
             itens={itens}
             per={per}
-            travado={travado}
             busy={busy}
             onCancel={() => setAddConsumo(false)}
             onAdd={(c) => run(() => db().from('freela_consumos').insert({ ...c, freelancer_id: f.id, lancado_por_nome: perfil.nome }))}
           />
         )}
-        {consumos.length ? (
+        {consumos.filter((c) => !c.pagamento_id).length ? (
           <ul className="consumo-list">
-            {consumos.map((c) => (
+            {consumos.filter((c) => !c.pagamento_id).map((c) => (
               <li key={c.id}>
                 <span className="muted small">{dataCurta(c.data)}</span>
                 <span className="grow">{Number(c.quantidade) !== 1 ? `${Number(c.quantidade).toLocaleString('pt-BR')}× ` : ''}{c.descricao}</span>
                 <span className="num neg">− {money(Number(c.total))}</span>
-                {editavel && !travado(c.data) && (
+                {podeLancar && (
                   <button className="icon-btn small" aria-label={`Apagar ${c.descricao}`} disabled={busy} onClick={() => run(() => db().from('freela_consumos').delete().eq('id', c.id))}>
                     <Icon name="x" size={16} />
                   </button>
@@ -348,51 +317,52 @@ function FreelaCard({ f, unidade, per, dias, consumos, pagamentos, itens, perfil
             ))}
           </ul>
         ) : (
-          !addConsumo && <p className="small muted no-margin">Nada consumido neste período.</p>
+          !addConsumo && <p className="small muted no-margin">Nenhum consumo em aberto.</p>
+        )}
+        {consPagosNoMes.length > 0 && (
+          <p className="small muted no-margin">+ {consPagosNoMes.length} consumo(s) deste mês já descontado(s) em pagamento.</p>
         )}
       </div>
 
       <footer className="freela-total">
         <dl>
-          <dt>{r.dias} {r.dias === 1 ? 'diária' : 'diárias'}</dt>
+          <dt>{r.dias} {r.dias === 1 ? 'diária' : 'diárias'} em aberto</dt>
           <dd>{money(r.valorDias)}</dd>
           <dt>Consumos</dt>
           <dd className="neg">− {money(r.consumos)}</dd>
         </dl>
         <div className="pay-row">
           <div>
-            <span className="eyebrow">{pagamento ? 'Pago' : 'A pagar'}</span>
-            <div className={`big-money${r.total < 0 ? ' neg' : ''}`}>{money(pagamento ? Number(pagamento.total) : r.total)}</div>
-            {pagamento && (
+            <span className="eyebrow">A pagar</span>
+            <div className={`big-money${r.total < 0 ? ' neg' : ''}`}>{money(r.total)}</div>
+            {ultimo && (
               <span className="small muted">
-                em {new Date(pagamento.pago_em).toLocaleDateString('pt-BR')}{pagamento.pago_por_nome ? ` por ${pagamento.pago_por_nome}` : ''}
+                Último pagamento: {money(Number(ultimo.total))} em {new Date(ultimo.pago_em).toLocaleDateString('pt-BR')}
+                {isMaster && (
+                  <> · <ConfirmButton label="desfazer" title="Os dias e consumos desse pagamento voltam a ficar em aberto" onConfirm={() => run(() => db().rpc('freela_desfazer_pagamento', { p_pagamento: ultimo.id }))} /></>
+                )}
               </span>
             )}
-            {pagoParcial && <span className="small muted">Parte deste período já foi paga em outro fechamento.</span>}
           </div>
-          {isMaster && (pagamento ? (
-            <ConfirmButton label="Desfazer pagamento" title="Os dias e consumos voltam a ficar editáveis" onConfirm={() => run(() => db().rpc('freela_desfazer_pagamento', { p_pagamento: pagamento.id }))} />
-          ) : (
-            !pagoParcial && (r.dias > 0 || r.consumos > 0) && (
-              <button
-                className={armPay ? 'primary armed-pay' : 'primary'}
-                disabled={busy}
-                onClick={() => (armPay ? (setArmPay(false), run(() => db().rpc('freela_pagar', { p_freela: f.id, p_inicio: per.inicio, p_fim: per.fim }))) : setArmPay(true))}
-              >
-                <Icon name="check" size={18} /> {armPay ? `Confirmar ${money(r.total)}?` : 'Marcar como pago'}
-              </button>
-            )
-          ))}
+          {isMaster && temAberto && (
+            <button
+              className={armPay ? 'primary armed-pay' : 'primary'}
+              disabled={busy}
+              onClick={() => (armPay ? (setArmPay(false), run(() => db().rpc('freela_pagar', { p_freela: f.id }))) : setArmPay(true))}
+            >
+              <Icon name="check" size={18} /> {armPay ? `Confirmar ${money(r.total)}?` : 'Marcar como pago'}
+            </button>
+          )}
         </div>
       </footer>
     </article>
   )
 }
 
-function Calendario({ per, marcados, hj, disabled, onToggle }: {
+function Calendario({ per, hj, estado, disabled, onToggle }: {
   per: Periodo
-  marcados: Set<string>
   hj: string
+  estado: (d: string) => 'on' | 'pago' | 'off'
   disabled: (d: string) => boolean
   onToggle: (d: string) => void
 }) {
@@ -403,10 +373,18 @@ function Calendario({ per, marcados, hj, disabled, onToggle }: {
       {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((d) => <span key={d} className="month-head">{d}</span>)}
       {Array.from({ length: vazios }, (_, i) => <span key={`v${i}`} />)}
       {per.dias.map((d) => {
-        const on = marcados.has(d)
+        const e = estado(d)
         return (
-          <button key={d} className={`mday${on ? ' on' : ''}${d === hj ? ' today' : ''}`} disabled={disabled(d)} aria-pressed={on} onClick={() => onToggle(d)}>
+          <button
+            key={d}
+            className={`mday${e !== 'off' ? ` ${e}` : ''}${d === hj ? ' today' : ''}`}
+            disabled={disabled(d)}
+            aria-pressed={e !== 'off'}
+            title={e === 'pago' ? 'Já pago' : d > hj ? 'Dia ainda não chegou' : e === 'on' ? 'Trabalhou (toque para desmarcar)' : 'Toque para marcar que trabalhou'}
+            onClick={() => onToggle(d)}
+          >
             {Number(d.slice(8, 10))}
+            {e === 'pago' && <Icon name="check" size={11} className="mday-check" />}
           </button>
         )
       })}
@@ -414,22 +392,21 @@ function Calendario({ per, marcados, hj, disabled, onToggle }: {
   )
 }
 
-function NovoConsumo({ itens, per, travado, busy, onAdd, onCancel }: {
+function NovoConsumo({ itens, per, busy, onAdd, onCancel }: {
   itens: ItemConsumo[]
   per: Periodo
-  travado: (d: string) => boolean
   busy: boolean
   onAdd: (c: { data: string; item_id: string | null; descricao: string; quantidade: number; valor_unit: number }) => void
   onCancel: () => void
 }) {
   const hj = hoje()
-  const padrao = hj >= per.inicio && hj <= per.fim ? hj : per.fim < hj ? per.fim : per.inicio
+  const padrao = hj >= per.inicio && hj <= per.fim ? hj : per.fim < hj ? per.fim : hj
   const [data, setData] = useState(padrao)
   const [avulso, setAvulso] = useState(!itens.length)
   const [desc, setDesc] = useState('')
   const [valor, setValor] = useState('')
   const [qtd, setQtd] = useState('1')
-  const dataOk = data >= per.inicio && data <= per.fim && data <= hj && !travado(data)
+  const dataOk = !!data && data <= hj
   const v = parseValor(valor)
   const q = parseValor(qtd)
 
@@ -447,11 +424,11 @@ function NovoConsumo({ itens, per, travado, busy, onAdd, onCancel }: {
       <div className="row-between">
         <label className="inline-label small">
           Dia
-          <input type="date" value={data} min={per.inicio} max={per.fim < hj ? per.fim : hj} onChange={(e) => setData(e.target.value)} />
+          <input type="date" value={data} max={hj} onChange={(e) => setData(e.target.value)} />
         </label>
         <button className="icon-btn small" onClick={onCancel} aria-label="Fechar"><Icon name="x" size={16} /></button>
       </div>
-      {!dataOk && <p className="small neg no-margin">Escolha um dia deste período que já passou e não foi pago.</p>}
+      {!dataOk && <p className="small neg no-margin">Escolha um dia até hoje.</p>}
       {itens.length > 0 && (
         <div className="item-chips">
           {itens.map((i) => (
@@ -495,7 +472,7 @@ function NovoConsumo({ itens, per, travado, busy, onAdd, onCancel }: {
 
 // ---------------------------------------------------------------- Cadastro (master)
 
-interface DraftF { id?: string; nome: string; unit_id: string; periodicidade: Periodicidade; valor_diaria: string; telefone: string; pix: string; obs: string; ativo: boolean }
+interface DraftF { id?: string; nome: string; unit_id: string; valor_diaria: string; telefone: string; pix: string; obs: string; ativo: boolean }
 
 function Cadastro({ freelas, units, unitId, onSaved, onError }: {
   freelas: Freelancer[]
@@ -504,7 +481,7 @@ function Cadastro({ freelas, units, unitId, onSaved, onError }: {
   onSaved: () => Promise<void>
   onError: (m: string | null) => void
 }) {
-  const novo = (): DraftF => ({ nome: '', unit_id: unitId || units[0]?.id || '', periodicidade: 'semanal', valor_diaria: '', telefone: '', pix: '', obs: '', ativo: true })
+  const novo = (): DraftF => ({ nome: '', unit_id: unitId || units[0]?.id || '', valor_diaria: '', telefone: '', pix: '', obs: '', ativo: true })
   const [draft, setDraft] = useState<DraftF | null>(null)
   const [busy, setBusy] = useState(false)
   const v = draft ? parseValor(draft.valor_diaria) : NaN
@@ -515,7 +492,7 @@ function Cadastro({ freelas, units, unitId, onSaved, onError }: {
     if (!draft || !draft.nome.trim() || !draft.unit_id || !Number.isFinite(v)) return
     setBusy(true)
     const row = {
-      nome: draft.nome.trim(), unit_id: draft.unit_id, periodicidade: draft.periodicidade, valor_diaria: v,
+      nome: draft.nome.trim(), unit_id: draft.unit_id, valor_diaria: v,
       telefone: draft.telefone.trim() || null, pix: draft.pix.trim() || null, obs: draft.obs.trim() || null, ativo: draft.ativo,
     }
     const { error } = draft.id ? await db().from('freelancers').update(row).eq('id', draft.id) : await db().from('freelancers').insert(row)
@@ -551,14 +528,6 @@ function Cadastro({ freelas, units, unitId, onSaved, onError }: {
           Valor da diária (R$)
           <input inputMode="decimal" value={draft.valor_diaria} onChange={(e) => set('valor_diaria', e.target.value)} placeholder="0,00" required className={draft.valor_diaria && !Number.isFinite(v) ? 'invalid' : ''} />
         </label>
-        <fieldset className="full choice">
-          <legend>Recebe</legend>
-          <div className="segmented">
-            <button type="button" className={draft.periodicidade === 'semanal' ? 'on' : ''} onClick={() => set('periodicidade', 'semanal')}>Por semana</button>
-            <button type="button" className={draft.periodicidade === 'mensal' ? 'on' : ''} onClick={() => set('periodicidade', 'mensal')}>Por mês</button>
-          </div>
-          <span className="small muted">{draft.periodicidade === 'semanal' ? 'Fechamento de segunda a domingo.' : 'Fechamento do dia 1 ao último dia do mês.'}</span>
-        </fieldset>
         <label>
           Telefone
           <input value={draft.telefone} onChange={(e) => set('telefone', e.target.value)} inputMode="tel" />
@@ -598,14 +567,13 @@ function Cadastro({ freelas, units, unitId, onSaved, onError }: {
             <li key={f.id}>
               <button
                 className="person"
-                onClick={() => setDraft({ id: f.id, nome: f.nome, unit_id: f.unit_id, periodicidade: f.periodicidade, valor_diaria: String(f.valor_diaria).replace('.', ','), telefone: f.telefone ?? '', pix: f.pix ?? '', obs: f.obs ?? '', ativo: f.ativo })}
+                onClick={() => setDraft({ id: f.id, nome: f.nome, unit_id: f.unit_id, valor_diaria: String(f.valor_diaria).replace('.', ','), telefone: f.telefone ?? '', pix: f.pix ?? '', obs: f.obs ?? '', ativo: f.ativo })}
               >
                 <span className="avatar" aria-hidden="true">{iniciais(f.nome)}</span>
                 <span className="grow">
                   <strong>{f.nome}</strong>
                   <span className="small muted block">{units.find((u) => u.id === f.unit_id)?.nome}{f.obs ? ` · ${f.obs}` : ''}</span>
                 </span>
-                <span className="chip">{f.periodicidade === 'semanal' ? 'Semanal' : 'Mensal'}</span>
                 <span className="num strong">{money(f.valor_diaria)}<span className="small muted">/dia</span></span>
                 {!f.ativo && <span className="chip chip-high">Inativo</span>}
               </button>
@@ -726,7 +694,7 @@ function Historico({ freelas, units, isMaster, onError }: { freelas: Freelancer[
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>Freela</th><th>Período</th><th className="num">Diárias</th><th className="num">Consumos</th><th className="num">Pago</th><th>Quando</th></tr>
+              <tr><th>Freela</th><th>Dias pagos</th><th className="num">Diárias</th><th className="num">Consumos</th><th className="num">Pago</th><th>Quando</th></tr>
             </thead>
             <tbody>
               {pags.map((p) => (
@@ -743,7 +711,7 @@ function Historico({ freelas, units, isMaster, onError }: { freelas: Freelancer[
           </table>
         </div>
       ) : (
-        <p className="muted">Nenhum pagamento marcado ainda.{isMaster ? ' Em Lançamentos, use “Marcar como pago” no fim de cada semana ou mês.' : ''}</p>
+        <p className="muted">Nenhum pagamento marcado ainda.{isMaster ? ' Em Lançamentos, use “Marcar como pago” quando acertar com o freela.' : ''}</p>
       )}
     </section>
   )
