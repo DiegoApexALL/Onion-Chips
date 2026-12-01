@@ -11,7 +11,7 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 const DOMAIN = 'usuarios.onioncost.app'
-const MODULOS = ['custos', 'fechamentos', 'notas', 'contagem', 'checklist']
+const MODULOS = ['custos', 'fechamentos', 'notas', 'contagem', 'checklist', 'freelas']
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
 
 class UserError extends Error {}
