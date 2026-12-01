@@ -2,7 +2,7 @@
 import { supabase } from './store'
 
 export type Papel = 'master' | 'gerente' | 'equipe'
-export type Modulo = 'custos' | 'fechamentos' | 'notas' | 'contagem' | 'checklist'
+export type Modulo = 'custos' | 'fechamentos' | 'notas' | 'contagem' | 'checklist' | 'freelas'
 
 export interface Perfil {
   user_id: string
@@ -21,14 +21,15 @@ export interface Perfil {
 export const MODULOS: { id: Modulo; nome: string; desc: string }[] = [
   { id: 'custos', nome: 'Custos', desc: 'Painel, ingredientes e receitas' },
   { id: 'fechamentos', nome: 'Fechamentos', desc: 'Fechamento de caixa das suas unidades' },
+  { id: 'freelas', nome: 'Freelas', desc: 'Dias trabalhados e consumos dos freelas (gerente lança; só o master cadastra e paga)' },
   { id: 'notas', nome: 'Notas fiscais', desc: 'Empresas, certificados, NF-e e NFC-e' },
   { id: 'contagem', nome: 'Contagem', desc: 'Contagem de itens da loja (gerente também cadastra itens e listas)' },
   { id: 'checklist', nome: 'Checklist', desc: 'Tarefas do dia (gerente também cadastra as tarefas)' },
 ]
 
 export const PAPEIS: { id: Papel; nome: string; desc: string; modulos: Modulo[] }[] = [
-  { id: 'master', nome: 'Master', desc: 'Vê e altera tudo, em todas as unidades, e gerencia usuários', modulos: ['custos', 'fechamentos', 'notas', 'contagem', 'checklist'] },
-  { id: 'gerente', nome: 'Gerente', desc: 'Fechamentos, contagem e checklist das unidades dele', modulos: ['fechamentos', 'contagem', 'checklist'] },
+  { id: 'master', nome: 'Master', desc: 'Vê e altera tudo, em todas as unidades, e gerencia usuários', modulos: ['custos', 'fechamentos', 'notas', 'contagem', 'checklist', 'freelas'] },
+  { id: 'gerente', nome: 'Gerente', desc: 'Fechamentos, freelas, contagem e checklist das unidades dele', modulos: ['fechamentos', 'freelas', 'contagem', 'checklist'] },
   { id: 'equipe', nome: 'Equipe (cozinha)', desc: 'Checklist e contagem da unidade', modulos: ['contagem', 'checklist'] },
 ]
 
