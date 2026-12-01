@@ -144,8 +144,8 @@ function Lancamentos({ freelas, units, itens, perfil, podeLancar, isMaster, onEr
 
   const hj = hoje()
   const abertos = (f: Freelancer) => resumo(
-    dados.dias.filter((d) => d.freelancer_id === f.id && !d.pagamento_id && d.data <= hj),
-    dados.consumos.filter((c) => c.freelancer_id === f.id && !c.pagamento_id && c.data <= hj),
+    dados.dias.filter((d) => d.freelancer_id === f.id && !d.pagamento_id),
+    dados.consumos.filter((c) => c.freelancer_id === f.id && !c.pagamento_id),
   )
   const totais = freelas.map(abertos)
   const doMes = (x: { data: string }) => x.data >= per.inicio && x.data <= per.fim
@@ -225,8 +225,8 @@ function FreelaCard({ f, unidade, per, dias, consumos, ultimo, itens, perfil, po
   const [addConsumo, setAddConsumo] = useState(false)
   const [armPay, setArmPay] = useState(false)
   const hj = hoje()
-  const diasAbertos = dias.filter((d) => !d.pagamento_id && d.data <= hj)
-  const consAbertos = consumos.filter((c) => !c.pagamento_id && c.data <= hj)
+  const diasAbertos = dias.filter((d) => !d.pagamento_id)
+  const consAbertos = consumos.filter((c) => !c.pagamento_id)
   const r = resumo(diasAbertos, consAbertos)
   const porData = new Map(dias.map((d) => [d.data, d]))
   const consPagosNoMes = consumos.filter((c) => c.pagamento_id && c.data >= per.inicio && c.data <= per.fim)
@@ -276,7 +276,7 @@ function FreelaCard({ f, unidade, per, dias, consumos, ultimo, itens, perfil, po
         per={per}
         hj={hj}
         estado={(d) => { const x = porData.get(d); return x ? (x.pagamento_id ? 'pago' : 'on') : 'off' }}
-        disabled={(d) => !podeLancar || busy || d > hj || !!porData.get(d)?.pagamento_id}
+        disabled={(d) => !podeLancar || busy || !!porData.get(d)?.pagamento_id}
         onToggle={toggleDia}
       />
       <div className="legend small muted">
@@ -380,7 +380,7 @@ function Calendario({ per, hj, estado, disabled, onToggle }: {
             className={`mday${e !== 'off' ? ` ${e}` : ''}${d === hj ? ' today' : ''}`}
             disabled={disabled(d)}
             aria-pressed={e !== 'off'}
-            title={e === 'pago' ? 'Já pago' : d > hj ? 'Dia ainda não chegou' : e === 'on' ? 'Trabalhou (toque para desmarcar)' : 'Toque para marcar que trabalhou'}
+            title={e === 'pago' ? 'Já pago' : e === 'on' ? 'Trabalhou (toque para desmarcar)' : 'Toque para marcar que trabalhou'}
             onClick={() => onToggle(d)}
           >
             {Number(d.slice(8, 10))}
@@ -400,13 +400,13 @@ function NovoConsumo({ itens, per, busy, onAdd, onCancel }: {
   onCancel: () => void
 }) {
   const hj = hoje()
-  const padrao = hj >= per.inicio && hj <= per.fim ? hj : per.fim < hj ? per.fim : hj
+  const padrao = hj >= per.inicio && hj <= per.fim ? hj : per.inicio
   const [data, setData] = useState(padrao)
   const [avulso, setAvulso] = useState(!itens.length)
   const [desc, setDesc] = useState('')
   const [valor, setValor] = useState('')
   const [qtd, setQtd] = useState('1')
-  const dataOk = !!data && data <= hj
+  const dataOk = !!data
   const v = parseValor(valor)
   const q = parseValor(qtd)
 
@@ -424,11 +424,11 @@ function NovoConsumo({ itens, per, busy, onAdd, onCancel }: {
       <div className="row-between">
         <label className="inline-label small">
           Dia
-          <input type="date" value={data} max={hj} onChange={(e) => setData(e.target.value)} />
+          <input type="date" value={data} onChange={(e) => setData(e.target.value)} />
         </label>
         <button className="icon-btn small" onClick={onCancel} aria-label="Fechar"><Icon name="x" size={16} /></button>
       </div>
-      {!dataOk && <p className="small neg no-margin">Escolha um dia até hoje.</p>}
+      {!dataOk && <p className="small neg no-margin">Escolha o dia do consumo.</p>}
       {itens.length > 0 && (
         <div className="item-chips">
           {itens.map((i) => (

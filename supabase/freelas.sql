@@ -3,7 +3,8 @@
 --
 -- Cada freela pertence a uma unidade e tem um valor de diária. A loja marca no calendário os dias
 -- que a pessoa trabalhou e o que ela consumiu. O valor a pagar é (diárias em aberto) − (consumos em
--- aberto). "Marcar como pago" quita tudo o que está em aberto até hoje; o que foi pago fica travado
+-- aberto). Qualquer dia do mês pode ser marcado (inclusive dias futuros, para montar a escala).
+-- "Marcar como pago" quita tudo o que está em aberto; o que foi pago fica travado
 -- (dá para desfazer o pagamento). Um dia esquecido pode ser lançado depois e entra no próximo pagamento.
 --
 -- Quem faz o quê (módulo "freelas"):
@@ -141,14 +142,13 @@ create policy "ver pagamentos" on freela_pagamentos for select to authenticated 
 -- pagar/desfazer só pelas funções abaixo (só o master)
 
 -- ---------- Pagar e desfazer (só o master) ----------
--- Quita tudo o que está em aberto até p_ate (padrão: hoje)
+-- Quita tudo o que está em aberto (ou só até p_ate, se informado)
 create or replace function public.freela_pagar(p_freela uuid, p_ate date default null, p_obs text default null)
 returns freela_pagamentos
 language plpgsql security definer set search_path = public as $$
 declare
   fr freelancers;
   pg freela_pagamentos;
-  ate date := coalesce(p_ate, (now() at time zone 'America/Sao_Paulo')::date);
   n int; vd numeric; vc numeric; ini date; fim date;
 begin
   select * into fr from freelancers where id = p_freela;
@@ -156,16 +156,16 @@ begin
     raise exception 'Só o master pode marcar pagamentos.';
   end if;
   select count(*), coalesce(sum(valor_diaria), 0), min(data), max(data) into n, vd, ini, fim
-    from freela_dias where freelancer_id = p_freela and pagamento_id is null and data <= ate;
+    from freela_dias where freelancer_id = p_freela and pagamento_id is null and (p_ate is null or data <= p_ate);
   select coalesce(sum(total), 0), least(ini, min(data)), greatest(fim, max(data)) into vc, ini, fim
-    from freela_consumos where freelancer_id = p_freela and pagamento_id is null and data <= ate;
+    from freela_consumos where freelancer_id = p_freela and pagamento_id is null and (p_ate is null or data <= p_ate);
   if ini is null then raise exception 'Não há nada em aberto para pagar.'; end if;
   insert into freela_pagamentos (freelancer_id, inicio, fim, dias, valor_dias, valor_consumos, total, obs, pago_por_nome)
   values (p_freela, ini, fim, n, vd, vc, vd - vc, nullif(trim(p_obs), ''),
           (select nome from profiles where user_id = auth.uid()))
   returning * into pg;
-  update freela_dias set pagamento_id = pg.id where freelancer_id = p_freela and pagamento_id is null and data <= ate;
-  update freela_consumos set pagamento_id = pg.id where freelancer_id = p_freela and pagamento_id is null and data <= ate;
+  update freela_dias set pagamento_id = pg.id where freelancer_id = p_freela and pagamento_id is null and (p_ate is null or data <= p_ate);
+  update freela_consumos set pagamento_id = pg.id where freelancer_id = p_freela and pagamento_id is null and (p_ate is null or data <= p_ate);
   return pg;
 end $$;
 
